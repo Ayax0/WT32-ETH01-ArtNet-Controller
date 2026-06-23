@@ -1,25 +1,69 @@
 #include <ArtNetReceiver.h>
 #include <ArtNetConfig.h>
 #include <DmxLedMapper.h>
-#include <PacketStatusLed.h>
-#include <ESP8266WiFi.h>
+#include <ETH.h>
 
-ArtNetReceiver::ArtNetReceiver(uint16_t port, uint16_t universeCount, ArtNetConfig *config, DmxLedMapper *mapper, PacketStatusLed *statusLed)
-    : port(port), universeCount(universeCount), config(config), mapper(mapper), statusLed(statusLed)
+ArtNetReceiver::ArtNetReceiver(
+    uint16_t port,
+    uint16_t universeCount,
+    ArtNetConfig *config,
+    DmxLedMapper *mapper,
+    int8_t locatePin,
+    bool locateActiveLow) : port(port),
+                            universeCount(universeCount),
+                            config(config),
+                            mapper(mapper),
+                            locatePin(locatePin),
+                            locateOnLevel(locateActiveLow ? LOW : HIGH),
+                            locateOffLevel(locateActiveLow ? HIGH : LOW)
 {
 }
 
 void ArtNetReceiver::begin()
 {
+    if (locatePin >= 0)
+    {
+        pinMode(locatePin, OUTPUT);
+        digitalWrite(locatePin, locateOffLevel);
+    }
     udp.begin(port);
-    const IPAddress ip = WiFi.localIP();
+    announce();
+}
+
+void ArtNetReceiver::announce()
+{
+    const IPAddress ip = ETH.localIP();
     sendArtPollReply(IPAddress(ip[0], ip[1], ip[2], 255));
+}
+
+void ArtNetReceiver::updateLocateLed()
+{
+    if (locatePin < 0)
+        return;
+
+    if (indicatorMode == IndicatorMode::Locate)
+    {
+        const uint32_t now = millis();
+        if (now - locateToggleMs >= 100)
+        {
+            locateToggleMs = now;
+            locateState = !locateState;
+            digitalWrite(locatePin, locateState ? locateOnLevel : locateOffLevel);
+        }
+    }
+    else
+    {
+        if (locateState)
+        {
+            locateState = false;
+            digitalWrite(locatePin, locateOffLevel);
+        }
+    }
 }
 
 bool ArtNetReceiver::poll()
 {
-    if (statusLed != nullptr)
-        statusLed->update();
+    updateLocateLed();
 
     const int packetSize = udp.parsePacket();
     if (packetSize <= 0)
@@ -86,9 +130,6 @@ void ArtNetReceiver::handleArtDmx(const uint8_t *packet, uint16_t size)
     const uint16_t dmxLength = (static_cast<uint16_t>(packet[16]) << 8) | packet[17];
     if (dmxLength > 512 || size < static_cast<uint16_t>(18 + dmxLength))
         return;
-
-    if (statusLed != nullptr)
-        statusLed->trigger();
 
     if (mapper == nullptr)
         return;
@@ -191,24 +232,21 @@ void ArtNetReceiver::handleArtAddress(const uint8_t *packet, uint16_t size)
         changed = true;
     }
 
-    // Byte 106: Command — LED indicator control
-    if (statusLed != nullptr)
+    // Byte 106: Command — indicator mode control
+    const uint8_t command = packet[106];
+    switch (command)
     {
-        const uint8_t command = packet[106];
-        switch (command)
-        {
-        case 0x02:
-            statusLed->setMode(LedMode::Normal);
-            break; // AcLedNormal
-        case 0x03:
-            statusLed->setMode(LedMode::Mute);
-            break; // AcLedMute
-        case 0x04:
-            statusLed->setMode(LedMode::Locate);
-            break; // AcLedLocate
-        default:
-            break;
-        }
+    case 0x02:
+        indicatorMode = IndicatorMode::Normal;
+        break;
+    case 0x03:
+        indicatorMode = IndicatorMode::Mute;
+        break;
+    case 0x04:
+        indicatorMode = IndicatorMode::Locate;
+        break;
+    default:
+        break;
     }
 
     if (changed)
@@ -235,7 +273,7 @@ void ArtNetReceiver::sendArtPollReply(IPAddress dest)
     reply[9] = 0x21;
 
     // IP address
-    const IPAddress ip = WiFi.localIP();
+    const IPAddress ip = ETH.localIP();
     reply[10] = ip[0];
     reply[11] = ip[1];
     reply[12] = ip[2];
@@ -258,25 +296,18 @@ void ArtNetReceiver::sendArtPollReply(IPAddress dest)
     reply[21] = 0xFF;
 
     // Status1: bits 7:6 = indicator state, bit 5 = flash boot, bit 4 = addr from network
-    uint8_t status1 = 0x30; // flash boot | address from network
-    if (statusLed != nullptr)
+    uint8_t status1 = 0x30;
+    switch (indicatorMode)
     {
-        switch (statusLed->getMode())
-        {
-        case LedMode::Normal:
-            status1 |= 0xC0;
-            break; // 11 = normal
-        case LedMode::Mute:
-            status1 |= 0x80;
-            break; // 10 = muted
-        case LedMode::Locate:
-            status1 |= 0x40;
-            break; // 01 = locate
-        }
-    }
-    else
-    {
+    case IndicatorMode::Normal:
         status1 |= 0xC0;
+        break;
+    case IndicatorMode::Mute:
+        status1 |= 0x80;
+        break;
+    case IndicatorMode::Locate:
+        status1 |= 0x40;
+        break;
     }
     reply[23] = status1;
 
@@ -310,7 +341,7 @@ void ArtNetReceiver::sendArtPollReply(IPAddress dest)
 
     // MAC address
     uint8_t mac[6];
-    WiFi.macAddress(mac);
+    ETH.macAddress(mac);
     memcpy(&reply[201], mac, 6);
 
     // BindIp = same as local IP

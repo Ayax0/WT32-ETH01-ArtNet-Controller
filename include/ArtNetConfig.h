@@ -8,8 +8,8 @@ public:
     static constexpr uint8_t  DEFAULT_NET      = 0;
     static constexpr uint8_t  DEFAULT_SUBNET   = 0;
     static constexpr uint8_t  DEFAULT_UNIVERSE = 0;
-    static constexpr char     DEFAULT_SHORT_NAME[] = "ESP8266 ArtNet";
-    static constexpr char     DEFAULT_LONG_NAME[]  = "ESP8266 ArtNet LED Controller";
+    static constexpr char     DEFAULT_SHORT_NAME[] = "WT32 ArtNet";
+    static constexpr char     DEFAULT_LONG_NAME[]  = "WT32-ETH01 ArtNet LED Controller";
 
     static constexpr uint8_t  SHORT_NAME_LEN = 18;
     static constexpr uint8_t  LONG_NAME_LEN  = 64;

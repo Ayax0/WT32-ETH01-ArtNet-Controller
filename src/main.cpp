@@ -1,24 +1,48 @@
 #include <Arduino.h>
-#include <ESP8266WiFi.h>
+#include <ETH.h>
 #include <FastLED.h>
 #include <AppConfig.h>
 #include <ArtNetConfig.h>
 #include <ArtNetReceiver.h>
 #include <DmxLedMapper.h>
-#include <PacketStatusLed.h>
 
-#define LED_PIN D2
+#define LED_PIN    4
+#define LOCATE_PIN 5
+#define LINK_PIN   17
 
 constexpr uint16_t TOTAL_DMX_CHANNELS = Config::NUM_LEDS * 3;
-constexpr uint16_t UNIVERSE_COUNT     = (TOTAL_DMX_CHANNELS + 511) / 512;
+constexpr uint16_t UNIVERSE_COUNT = (TOTAL_DMX_CHANNELS + 511) / 512;
 
-CRGB    leds[Config::NUM_LEDS];
+CRGB leds[Config::NUM_LEDS];
 uint8_t dmxChannels[TOTAL_DMX_CHANNELS];
 
-ArtNetConfig    artnetConfig;
-DmxLedMapper    dmxMapper(leds, Config::NUM_LEDS, dmxChannels, TOTAL_DMX_CHANNELS);
-PacketStatusLed statusLed(LED_BUILTIN, LOW, HIGH, 40);
-ArtNetReceiver  artnet(Config::UDP_PORT, UNIVERSE_COUNT, &artnetConfig, &dmxMapper, &statusLed);
+ArtNetConfig artnetConfig;
+DmxLedMapper dmxMapper(leds, Config::NUM_LEDS, dmxChannels, TOTAL_DMX_CHANNELS);
+ArtNetReceiver artnet(Config::UDP_PORT, UNIVERSE_COUNT, &artnetConfig, &dmxMapper, LOCATE_PIN);
+
+static volatile bool ethConnected = false;
+static uint32_t linkBlinkMs = 0;
+static bool linkBlinkState = false;
+
+void onEthEvent(WiFiEvent_t event)
+{
+    switch (event)
+    {
+    case ARDUINO_EVENT_ETH_GOT_IP:
+        Serial.print("Ethernet verbunden, IP: ");
+        Serial.println(ETH.localIP());
+        ethConnected = true;
+        digitalWrite(LINK_PIN, HIGH);
+        artnet.announce();
+        break;
+    case ARDUINO_EVENT_ETH_DISCONNECTED:
+        Serial.println("Ethernet getrennt");
+        ethConnected = false;
+        break;
+    default:
+        break;
+    }
+}
 
 void setup()
 {
@@ -27,21 +51,21 @@ void setup()
 
     artnetConfig.begin();
 
-    WiFi.mode(WIFI_STA);
-    WiFi.begin(Config::WIFI_SSID, Config::WIFI_PASS);
+    pinMode(LINK_PIN, OUTPUT);
+    digitalWrite(LINK_PIN, HIGH);
 
-    Serial.print("Verbinde mit WLAN");
-    while (WiFi.status() != WL_CONNECTED)
+    WiFi.onEvent(onEthEvent);
+    ETH.begin();
+
+    Serial.print("Warte auf Ethernet");
+    while (!ethConnected)
     {
         delay(500);
         Serial.print(".");
     }
-
     Serial.println();
-    Serial.print("Verbunden, IP: ");
-    Serial.println(WiFi.localIP());
+    digitalWrite(LINK_PIN, HIGH);
 
-    statusLed.begin();
     artnet.begin();
 
     Serial.print("UDP lauscht auf Port ");
@@ -56,5 +80,16 @@ void setup()
 
 void loop()
 {
+    if (!ethConnected)
+    {
+        const uint32_t now = millis();
+        if (now - linkBlinkMs >= 500)
+        {
+            linkBlinkMs = now;
+            linkBlinkState = !linkBlinkState;
+            digitalWrite(LINK_PIN, linkBlinkState ? LOW : HIGH);
+        }
+    }
+
     artnet.poll();
 }

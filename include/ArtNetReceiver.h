@@ -1,19 +1,22 @@
 #pragma once
 
 #include <Arduino.h>
-#include <WiFiUdp.h>
+#include <ETH.h>
 #include <IPAddress.h>
+
+enum class IndicatorMode : uint8_t { Normal, Mute, Locate };
 
 class ArtNetConfig;
 class DmxLedMapper;
-class PacketStatusLed;
 
 class ArtNetReceiver
 {
 public:
-    ArtNetReceiver(uint16_t port, uint16_t universeCount, ArtNetConfig *config, DmxLedMapper *mapper, PacketStatusLed *statusLed);
+    ArtNetReceiver(uint16_t port, uint16_t universeCount, ArtNetConfig *config, DmxLedMapper *mapper,
+                   int8_t locatePin = -1, bool locateActiveLow = true);
 
     void begin();
+    void announce();
     bool poll();
 
 private:
@@ -45,7 +48,13 @@ private:
     uint16_t universeCount;
     ArtNetConfig *config;
     DmxLedMapper *mapper;
-    PacketStatusLed *statusLed;
+    IndicatorMode indicatorMode = IndicatorMode::Normal;
+    int8_t locatePin;
+    uint8_t locateOnLevel;
+    uint8_t locateOffLevel;
+    uint32_t locateToggleMs = 0;
+    bool locateState = false;
+    void updateLocateLed();
     WiFiUDP udp;
     IPAddress senderIp;
     uint8_t packetBuffer[ARTNET_MAX_PACKET_SIZE];
